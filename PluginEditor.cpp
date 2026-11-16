@@ -880,7 +880,7 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
     addHeader (menu, menuLnf.f, icoPedal, accent, "Ngate", "Noise gate  v" + String (JucePlugin_VersionString));
     PopupMenu factory;
     for (int i = 0; i < NgateAudioProcessor::getNumFactoryPresets(); ++i)
-        factory.addItem (100 + i, String (i + 1) + ". " + NgateAudioProcessor::getFactoryPreset (i).name, true, proc.currentPreset.load() == i);
+        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + NgateAudioProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
     menu.addSubMenu ("Factory presets", factory);
     PopupMenu load, save;
     for (int slot = 1; slot <= 9; ++slot)
@@ -893,11 +893,15 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
     menu.addSubMenu ("Save user preset", save);
     menu.addSeparator();
     auto raw = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
-    menu.addItem (40, proc.learning.load() ? "Cancel noise floor learn" : "Learn noise floor");
     PopupMenu gate;
+    gate.addSectionHeader ("Smartgate");
+    NineHandsMenu::addItem (gate, 40, proc.learning.load() ? "Cancel noise floor learn" : "Learn noise floor (1.5 s)", icoGate);
+    gate.addSeparator();
+    gate.addSectionHeader ("Release");
     gate.addItem (41, "Soft (natural decay)", true, raw ("hard") < 0.5f);
     gate.addItem (42, "Hard (tight, fast)",   true, raw ("hard") > 0.5f);
     gate.addSeparator();
+    gate.addSectionHeader ("Instrument type");
     gate.addItem (43, "Guitar", true, raw ("bass") < 0.5f);
     gate.addItem (44, "Bass",   true, raw ("bass") > 0.5f);
     gate.addSeparator();
@@ -905,20 +909,16 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
     gate.addItem (45, "Full mute",               true, roundToInt (raw ("range")) == 0);
     gate.addItem (46, "-40 dB (keeps a breath)", true, roundToInt (raw ("range")) == 1);
     gate.addItem (47, "-20 dB (gentle)",         true, roundToInt (raw ("range")) == 2);
-    menu.addSubMenu ("Gate settings", gate);
+    menu.addSubMenu ("Settings", gate);
     menu.addSeparator();
 
     PopupMenu midi;
     midi.addSectionHeader ("MIDI Learn");
-    for (int i = 0; i < NgateAudioProcessor::numLearn; ++i)
-        midi.addItem (1000 + i, "Learn: " + String (NgateAudioProcessor::learnDef (i).name) + "  (" + ccText (i) + ")", true, lt == i);
+    for (int i : { 0, 1, 2, 3, 5, 4 })
+        NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (NgateAudioProcessor::learnDef (i).name) + " (" + ccText (i) + ")", (i >= 4) ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
     midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
     midi.addItem (1201, "Clear all MIDI assignments");
-    midi.addSeparator();
-    NineHandsWindow::addMidiFootswitchMode (midi, ! proc.midiFsMomentary.load());
-    midi.addSeparator();
-    NineHandsWindow::addProgramChangeInfo (midi);
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
