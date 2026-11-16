@@ -170,11 +170,11 @@ const NgateAudioProcessor::LearnDef& NgateAudioProcessor::learnDef (int i)
     static const LearnDef defs[numLearn] =
     {
         { "threshold", "Threshold",         ccThreshold,  learnContinuous },
-        { "hard",      "Soft / Hard",       ccHard,       learnToggle     },   // >= 64 : HARD
+        { "hard",      "Soft/Hard",       ccHard,       learnToggle     },   // >= 64 : HARD
         { "bass",      "Bass",              ccBass,       learnToggle     },   // >= 64 : BASS
-        { "learn",     "LEARN button",      ccLearn,      learnTrigger    },   // chaque appui = LEARN
-        { "active",    "Footswitch",        ccFootswitch, learnFootswitch },   // >= 64 : ON
-        { "active",    "Footswitch toggle", ccFootToggle, learnFootToggle },   // chaque appui inverse l'etat
+        { "learn",     "Learn button",      ccLearn,      learnTrigger    },   // chaque appui = LEARN
+        { "active",    "Bypass",            ccFootswitch, learnFootswitch },   // >= 64 : ON
+        { "active",    "Bypass toggle",     ccFootToggle, learnFootToggle },   // chaque appui inverse l'etat
     };
     return defs[juce::jlimit (0, numLearn - 1, i)];
 }
@@ -226,7 +226,7 @@ void NgateAudioProcessor::handleMidi (juce::MidiBuffer& midi)
                         currentPreset = -1;
                         break;
                     case learnFootswitch:
-                        if (! midiFsMomentary.load (std::memory_order_relaxed)) setParamFromAudio ("active", v >= 64 ? 1.0f : 0.0f);   // latching
+                        if (true) setParamFromAudio ("active", v >= 64 ? 1.0f : 0.0f);   // latching
                         else if (v >= 64 && prevCC[j] < 64) setParamFromAudio ("active", queuedOrCurrent ("active", pActive) > 0.5f ? 0.0f : 1.0f);
                         break;
                     case learnTrigger:
@@ -244,16 +244,6 @@ void NgateAudioProcessor::handleMidi (juce::MidiBuffer& midi)
 
             lastMidiCC    = cc;
             lastMidiValue = v;
-            ++midiCounter;
-        }
-        else if (m.isProgramChange())
-        {
-            const int prog = m.getProgramChangeNumber();
-            if (prog < getNumFactoryPresets())
-                pendingPreset.store (prog);      // applique par le timer (thread de messages)
-
-            lastMidiProgram = prog;
-            lastMidiCC      = -2; // indique un Program Change
             ++midiCounter;
         }
     }
