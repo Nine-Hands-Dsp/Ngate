@@ -31,7 +31,7 @@ juce_add_plugin(Ngate
     PLUGIN_CODE                 Ngat
     FORMATS                     VST3
     PRODUCT_NAME                "Ngate"
-    VERSION                     2.1.0
+    VERSION ${PROJECT_VERSION}
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            TRUE
     NEEDS_MIDI_OUTPUT           FALSE
