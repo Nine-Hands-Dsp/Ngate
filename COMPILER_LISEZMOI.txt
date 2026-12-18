@@ -1,0 +1,20 @@
+NGATE 2.2.0 (NINE HANDS | DSP) - compilation locale
+====================================================
+
+Windows
+  1. Installer Visual Studio 2022 Community avec "Developpement Desktop en C++",
+     CMake (cmake.org, cocher "Add to PATH") et Git (git-scm.com).
+  2. Double-cliquer COMPILER_WINDOWS.bat.
+  3. Resultat : build\Ngate_artefacts\Release\VST3\Ngate.vst3
+     -> copier dans C:\Program Files\Common Files\VST3, puis Re-scan dans Reaper.
+
+macOS
+  1. Installer Xcode (ou xcode-select --install), CMake et Git.
+  2. Dans le Terminal : ./compiler_macos.sh
+  3. Resultat : build/Ngate_artefacts/Release/VST3/Ngate.vst3 -> ~/Library/Audio/Plug-Ins/VST3/
+
+JUCE 8.0.15 est telecharge automatiquement a la premiere compilation (internet requis une fois).
+Pour compiler sans internet : pointer la variable JUCE_DIR vers une copie locale de JUCE 8.0.15.
+
+Compatible avec NineHands Compilateur : le dossier contient un CMakeLists.txt standard,
+cible Ngate_VST3, configuration Release.
