@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "NineHandsFolder.h"
 #include "PluginEditor.h"
 #include <cstring>
 
@@ -419,100 +418,38 @@ void NgateAudioProcessor::applyFactoryPreset (int index)
     setParam ("bass",      (float) p.bass);
     setParam ("range",     (float) p.range);
     currentPreset = juce::jlimit (0, getNumFactoryPresets() - 1, index);
+    presets.noteFactory (currentPreset.load());
+    ++presetCounter;
 }
 
 //==============================================================================
 // Presets utilisateur
 //==============================================================================
-juce::File NgateAudioProcessor::getUserPresetFile()
+
+
+void NgateAudioProcessor::writePreset (juce::XmlElement& x) const
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-             .getChildFile (nhd::folderName())
-             .getChildFile ("Ngate")
-             .getChildFile ("UserPresets.xml");
+    x.setAttribute ("threshold", (double) pThreshold->load());
+    x.setAttribute ("hard",      pHard->load() > 0.5f ? 1 : 0);
+    x.setAttribute ("bass",      pBass->load() > 0.5f ? 1 : 0);
+    x.setAttribute ("range",     juce::roundToInt (pRange->load()));
 }
 
-bool NgateAudioProcessor::saveUserPreset (int slot)
+void NgateAudioProcessor::readPreset (const juce::XmlElement& x)
 {
-    if (slot < 1 || slot > 9)
-        return false;
-
-    auto file = getUserPresetFile();
-    file.getParentDirectory().createDirectory();
-
-    std::unique_ptr<juce::XmlElement> root;
-    if (file.existsAsFile())
-        root = juce::XmlDocument::parse (file);
-    if (root == nullptr || ! root->hasTagName ("UserPresets"))
-        root = std::make_unique<juce::XmlElement> ("UserPresets");
-
-    for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-    {
-        if (e->getIntAttribute ("slot") == slot)
-        {
-            root->removeChildElement (e, true);
-            break;
-        }
-    }
-
-    auto* e = root->createNewChildElement ("Preset");
-    e->setAttribute ("slot",      slot);
-    e->setAttribute ("threshold", (double) pThreshold->load());
-    e->setAttribute ("hard",      pHard->load() > 0.5f ? 1 : 0);
-    e->setAttribute ("bass",      pBass->load() > 0.5f ? 1 : 0);
-    e->setAttribute ("range",     juce::roundToInt (pRange->load()));
-
-    const bool ok = root->writeTo (file);
-    if (ok)
-        currentPreset = 100 + slot;
-    return ok;
+    setParam ("threshold", (float) x.getDoubleAttribute ("threshold", -60.0));
+    setParam ("hard",      (float) x.getIntAttribute    ("hard",  1));
+    setParam ("bass",      (float) x.getIntAttribute    ("bass",  0));
+    setParam ("range",     (float) x.getIntAttribute    ("range", 0));
 }
 
-bool NgateAudioProcessor::loadUserPreset (int slot)
-{
-    const auto file = getUserPresetFile();
-    if (! file.existsAsFile())
-        return false;
-
-    auto root = juce::XmlDocument::parse (file);
-    if (root == nullptr)
-        return false;
-
-    for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-    {
-        if (e->getIntAttribute ("slot") == slot)
-        {
-            setParam ("threshold", (float) e->getDoubleAttribute ("threshold", -60.0));
-            setParam ("hard",      (float) e->getIntAttribute    ("hard",  1));
-            setParam ("bass",      (float) e->getIntAttribute    ("bass",  0));
-            setParam ("range",     (float) e->getIntAttribute    ("range", 0));
-            currentPreset = 100 + slot;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool NgateAudioProcessor::hasUserPreset (int slot) const
-{
-    const auto file = getUserPresetFile();
-    if (! file.existsAsFile())
-        return false;
-
-    if (auto root = juce::XmlDocument::parse (file))
-        for (auto* e = root->getFirstChildElement(); e != nullptr; e = e->getNextElement())
-            if (e->getIntAttribute ("slot") == slot)
-                return true;
-
-    return false;
-}
 
 //==============================================================================
 void NgateAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("currentPreset", currentPreset.load(), nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    presets.store (state);
     state.setProperty ("midiFsMomentary", midiFsMomentary.load(), nullptr);
     for (int i = 0; i < numLearn; ++i)
         state.setProperty (juce::String ("cc_") + learnKey[i], ccMap[i].load(), nullptr);
@@ -527,9 +464,7 @@ void NgateAudioProcessor::setStateInformation (const void* data, int sizeInBytes
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto state = juce::ValueTree::fromXml (*xml);
-            currentPreset = (int) state.getProperty ("currentPreset", 0);
-            uiSizeIdx = juce::jlimit (-1, 2, (int) state.getProperty ("uiSize", -1));
-            uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
+            currentPreset = presets.restore (state, (int) state.getProperty ("currentPreset", 0));
             midiFsMomentary = (bool) state.getProperty ("midiFsMomentary", false);
             // assignations MIDI Learn (ancien projet sans ces proprietes : non assignees)
             bool factory = true;
@@ -543,6 +478,7 @@ void NgateAudioProcessor::setStateInformation (const void* data, int sizeInBytes
             for (int i = 0; i < numLearn; ++i)
                 ccMap[i].store (factory ? -1 : juce::jlimit (-1, 127, (int) state.getProperty (juce::String ("cc_") + learnKey[i], -1)));
             apvts.replaceState (state);
+            ++presetCounter;
         }
     }
 }

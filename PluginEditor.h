@@ -125,6 +125,7 @@ private:
     void showContextMenu (int learnIdx);
     void showPresetMenu();
     void stepPreset (int delta);
+    void say (const juce::String&);                         // message bref a la place du nom du preset
     void rebuildCaches (float scale = 0.0f);
     float physicalScale() const;
     juce::Rectangle<int> scaled (juce::Rectangle<float> r) const;
@@ -145,6 +146,8 @@ private:
     NgateAudioProcessor& proc;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
     RightClickForwarder rightClickFwd;
 
     juce::Image background, bgScaled, printLayer, glowG, glowO, ledG, ledO;
@@ -178,7 +181,7 @@ private:
     juce::String statusLine, presetLine, learnLine;
     double learnLineUntil = 0.0;
     float lastValues[4] { -1.0f, -1.0f, -1.0f, -1.0f };
-    int lastPresetSeen = -999, lastMidiCount = 0, midiFlash = 0;
+    int lastPresetCounter = 0, lastMidiCount = 0, midiFlash = 0;
     int hoverZone = 0, drawnHover = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NgateAudioProcessorEditor)

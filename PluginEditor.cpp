@@ -1,6 +1,5 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
-#include "WigaWindowSize.h"
 
 using namespace juce;
 
@@ -269,7 +268,8 @@ NgateAudioProcessorEditor::NgateAudioProcessorEditor (NgateAudioProcessor& p)
     addAndMakeVisible (footswitch);
 
     for (int i = 0; i < 4; ++i) lastValues[i] = proc.apvts.getRawParameterValue (watchIds[i])->load();
-    lastPresetSeen = proc.currentPreset.load();
+    lastPresetCounter = proc.presetCounter.load();
+    presetLine = buildPresetLine();
     lastMidiCount = proc.midiCounter.load();
     lastLearnCount = proc.learnCounter.load();
     powerLevel = proc.apvts.getRawParameterValue ("active")->load() > 0.5f ? 1.0f : 0.0f;
@@ -321,6 +321,14 @@ float NgateAudioProcessorEditor::physicalScale() const
 }
 
 void NgateAudioProcessorEditor::showStatus() { statusUntil = Time::getMillisecondCounterHiRes() + 2500.0; }
+
+// message bref a la place du nom du preset
+void NgateAudioProcessorEditor::say (const String& text)
+{
+    learnLine = text;
+    learnLineUntil = statusUntil = Time::getMillisecondCounterHiRes() + 1800.0;
+    lastPresetCounter = proc.presetCounter.load();
+}
 
 void NgateAudioProcessorEditor::setParamValue (const char* id, float plain)
 {
@@ -512,12 +520,8 @@ String NgateAudioProcessorEditor::buildStatusLine() const
 
 String NgateAudioProcessorEditor::buildPresetLine() const
 {
-    const int cp = proc.currentPreset.load();
-    String s;
-    if (cp >= 0 && cp < NgateAudioProcessor::getNumFactoryPresets())
-        s << (cp + 1) << "  " << NgateAudioProcessor::getFactoryPreset (cp).name;
-    else if (cp > 100) s << "User " << (cp - 100);
-    else               s << "Edited";
+    String s = proc.presets.line (proc.currentPreset.load(), NgateAudioProcessor::getNumFactoryPresets(),
+                                  [] (int i) { return String (i + 1) + "  " + NgateAudioProcessor::getFactoryPreset (i).name; });
     if (proc.apvts.getRawParameterValue ("active")->load() < 0.5f) s << "  (bypass)";
     return s;
 }
@@ -544,6 +548,7 @@ void NgateAudioProcessorEditor::timerCallback()
         if (pc != glowPc) setGlowPercent (pc);
     }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
 
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
     else if (resizeSettle == 0 && now - lastScaleCheckMs > 250.0)
@@ -562,14 +567,21 @@ void NgateAudioProcessorEditor::timerCallback()
     auto raw = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
 
     // ligne d'etat : seulement quand un reglage bouge ; puis la barre de presets revient
+    int numChanged = 0;
     for (int i = 0; i < 4; ++i)
     {
         const float v = raw (watchIds[i]);
-        if (std::abs (v - lastValues[i]) > 1.0e-4f) { lastValues[i] = v; showStatus(); learnDone = 0.0f; }
+        if (std::abs (v - lastValues[i]) > 1.0e-4f) { lastValues[i] = v; ++numChanged; }
+    }
+    const int pcount = proc.presetCounter.load();
+    if (pcount != lastPresetCounter) { lastPresetCounter = pcount; numChanged = 0; statusUntil = learnLineUntil = 0.0; }       // preset charge : son nom tout de suite
+    if (numChanged > 0)
+    {
+        showStatus(); learnLineUntil = 0.0;
+        if (learnDone < 0.9f) learnDone = 0.0f;                   // la fin du LEARN regle elle-meme le seuil : son message reste
+        proc.currentPreset = NineHandsPresets::editedIndex;       // reglage du preset : son nom reste affiche, suivi de « * »
     }
     if (threshold.isMouseButtonDown()) showStatus();
-    const int cp = proc.currentPreset.load();
-    if (cp != lastPresetSeen) { lastPresetSeen = cp; if (cp >= 0) statusUntil = 0.0; }
     const int mc = proc.midiCounter.load();
     if (mc != lastMidiCount) { lastMidiCount = mc; midiFlash = 8; }
     if (midiFlash > 0) --midiFlash;
@@ -591,11 +603,6 @@ void NgateAudioProcessorEditor::timerCallback()
         learnLine = "MIDI LEARN  " + String (NgateAudioProcessor::learnDef (lt).name);
         learnLineUntil = now + 200.0; statusUntil = jmax (statusUntil, now + 200.0);
     }
-
-    const float target = now < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (target - statusAlpha) * (target > statusAlpha ? 0.45f : 0.30f);
-    if (statusAlpha < 0.005f) statusAlpha = 0.0f;
-    if (statusAlpha > 0.995f) statusAlpha = 1.0f;
 
     // bypass : couronne, LED, BASS s'eteignent, l'afficheur baisse
     const float pT = raw ("active") > 0.5f ? 1.0f : 0.0f;
@@ -635,6 +642,7 @@ void NgateAudioProcessorEditor::timerCallback()
     if (std::abs (bassBtn.glow - bassLevel) > 0.003f) { bassBtn.glow = bassLevel; bassBtn.repaint(); }
 
     const auto sl = (learnLineUntil > 0.0 && now < learnLineUntil + 800.0) ? learnLine : buildStatusLine();
+    statusAlpha = now < statusUntil && sl.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
     const auto pl = buildPresetLine();
     if (std::abs (statusAlpha - drawnStatus) > 0.003f || sl != statusLine || pl != presetLine || hoverZone != drawnHover || midiFlash > 0)
     {
@@ -718,29 +726,23 @@ void NgateAudioProcessorEditor::drawBar (Graphics& g)
     g.fillRoundedRectangle (r.expanded (1.5f), rad + 1.5f);
     g.setColour (Colour (0xff060708));
     g.fillRoundedRectangle (r, rad);
-    g.setColour (Colour (0xff4e5054).withAlpha (hoverZone != 0 && statusAlpha <= 0.0f ? 1.0f : 0.8f));
+    g.setColour (Colour (0xff4e5054).withAlpha (hoverZone != 0 ? 1.0f : 0.8f));
     g.drawRoundedRectangle (r.reduced (0.4f), rad, 0.9f);
 
     g.setFont (Font (FontOptions (medFace).withHeight (barFont)));
-    if (statusAlpha > 0.0f)
-    {
-        g.setColour (barInk.withAlpha (statusAlpha));
-        g.drawFittedText (statusLine, r.reduced (rad, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
-    const float a = 1.0f - statusAlpha;
-    if (a <= 0.0f) return;
     auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
         Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
         if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
         else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
-        g.setColour (barInk.withAlpha ((hot ? 1.0f : 0.6f) * a));
+        g.setColour (barInk.withAlpha (hot ? 1.0f : 0.6f));
         g.fillPath (p);
     };
     arrow (r.withWidth (arrowW), true, hoverZone == 1);
     arrow (r.withTrimmedLeft (r.getWidth() - arrowW), false, hoverZone == 3);
-    g.setColour ((midiFlash > 0 ? accent.brighter (0.4f) : barInk).withAlpha ((hoverZone == 2 ? 1.0f : 0.92f) * a));
-    g.drawFittedText (presetLine, r.reduced (arrowW, 0.0f).toNearestInt(), Justification::centred, 1, 0.7f);
+    const bool status = statusAlpha > 0.0f;                    // la ligne d'etat remplace le nom du preset entre les fleches
+    g.setColour (status ? barInk : (midiFlash > 0 ? accent.brighter (0.4f) : barInk).withAlpha (hoverZone == 2 ? 1.0f : 0.92f));
+    g.drawFittedText (status ? statusLine : presetLine, r.reduced (arrowW, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 void NgateAudioProcessorEditor::paint (Graphics& g)
@@ -790,7 +792,7 @@ void NgateAudioProcessorEditor::mouseDown (const MouseEvent& e)
     if (e.mods.isPopupMenu()) { showContextMenu (-1); return; }
     const float s = (float) getHeight() / baseH;
     const auto p = e.position / s;
-    if (statusAlpha > 0.0f && barRect.contains (p)) { statusUntil = 0.0; learnLineUntil = 0.0; learnDone = 0.0f; return; }
+    if (barRect.contains (p)) { statusUntil = learnLineUntil = 0.0; learnDone = 0.0f; }       // la ligne d'etat ne bloque pas les clics
     // clic sur SOFT / HARD (inscriptions) = choix direct
     for (const auto& t : layout::texts)
     {
@@ -812,10 +814,7 @@ void NgateAudioProcessorEditor::mouseDown (const MouseEvent& e)
 
 void NgateAudioProcessorEditor::stepPreset (int delta)
 {
-    const int n = NgateAudioProcessor::getNumFactoryPresets();
-    int cp = proc.currentPreset.load();
-    if (cp < 0 || cp >= n) cp = delta > 0 ? -1 : 0;
-    proc.applyFactoryPreset ((cp + delta + n) % n);
+    userPresets.step (delta, proc.currentPreset.load(), NgateAudioProcessor::getNumFactoryPresets(), [this] (int i) { proc.applyFactoryPreset (i); });
 }
 
 void NgateAudioProcessorEditor::showPresetMenu()
@@ -823,27 +822,17 @@ void NgateAudioProcessorEditor::showPresetMenu()
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
     NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, accent, "Presets", buildPresetLine());
-    m.addSectionHeader ("Factory presets");
+    m.addSectionHeader ("Factory Presets");
     for (int i = 0; i < NgateAudioProcessor::getNumFactoryPresets(); ++i)
-        m.addItem (100 + i, String (i + 1) + ". " + NgateAudioProcessor::getFactoryPreset (i).name, true, proc.currentPreset.load() == i);
+        NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + NgateAudioProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
     m.addSeparator();
-    PopupMenu load, save;
-    for (int slot = 1; slot <= 9; ++slot)
-    {
-        const bool exists = proc.hasUserPreset (slot);
-        load.addItem (200 + slot, "User " + String (slot) + (exists ? "" : "  (empty)"), exists, proc.currentPreset.load() == 100 + slot);
-        save.addItem (300 + slot, "User " + String (slot) + (exists ? "  (overwrite)" : ""));
-    }
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (scaled (barRect))),
+    userPresets.add (m, proc.currentPreset.load());
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (scaled (barRect))),
         [safe = Component::SafePointer<NgateAudioProcessorEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& pr = safe->proc;
             if      (r >= 100 && r < 200) pr.applyFactoryPreset (r - 100);
-            else if (r > 200 && r < 300)  pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400)  pr.saveUserPreset (r - 300);
         });
 }
 
@@ -861,7 +850,7 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
     auto ccText = [this] (int i)
     {
         const int cc = proc.ccMap[i].load();
-        return cc >= 0 ? "CC " + String (cc) : String ("not assigned");
+        return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned");
     };
     const int lt = proc.learnTarget.load();
     if (learnIdx >= 0)
@@ -872,43 +861,35 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
         addHeader (menu, menuLnf.f, (learnIdx == 0 ? icoKnob : (learnIdx >= 4 ? icoPedal : icoSwitch)), accent, name, "MIDI: " + ccText (learnIdx));
         menu.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         menu.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccMap[learnIdx].load() >= 0);
-        menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        menu.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         return menu;
     }
 
     // menu de la pedale (tronc commun) : presets, reglages propres, MIDI, Plugin size, Glow intensity
-    addHeader (menu, menuLnf.f, icoPedal, accent, "Ngate", "Noise gate  v" + String (JucePlugin_VersionString));
+    addHeader (menu, menuLnf.f, icoPedal, accent, "Ngate", "Noise Gate  v" + String (JucePlugin_VersionString));
     PopupMenu factory;
     for (int i = 0; i < NgateAudioProcessor::getNumFactoryPresets(); ++i)
         NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + NgateAudioProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
-    menu.addSubMenu ("Factory presets", factory);
-    PopupMenu load, save;
-    for (int slot = 1; slot <= 9; ++slot)
-    {{
-        const bool exists = proc.hasUserPreset (slot);
-        load.addItem (200 + slot, "User " + String (slot) + (exists ? "" : "  (empty)"), exists, proc.currentPreset.load() == 100 + slot);
-        save.addItem (300 + slot, "User " + String (slot) + (exists ? "  (overwrite)" : ""));
-    }}
-    menu.addSubMenu ("Load user preset", load);
-    menu.addSubMenu ("Save user preset", save);
+    menu.addSubMenu ("Factory Presets", factory);
+    userPresets.add (menu, proc.currentPreset.load());
     menu.addSeparator();
     auto raw = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
     PopupMenu gate;
     gate.addSectionHeader ("Smartgate");
-    NineHandsMenu::addItem (gate, 40, proc.learning.load() ? "Cancel noise floor learn" : "Learn noise floor (1.5 s)", icoGate);
+    NineHandsMenu::addItem (gate, 40, proc.learning.load() ? "Cancel Noise Floor Learn" : "Learn Noise Floor (1.5 s)", icoGate);
     gate.addSeparator();
     gate.addSectionHeader ("Release");
-    gate.addItem (41, "Soft (natural decay)", true, raw ("hard") < 0.5f);
-    gate.addItem (42, "Hard (tight, fast)",   true, raw ("hard") > 0.5f);
+    gate.addItem (41, "Soft (Natural Decay)", true, raw ("hard") < 0.5f);
+    gate.addItem (42, "Hard (Tight, Fast)",   true, raw ("hard") > 0.5f);
     gate.addSeparator();
-    gate.addSectionHeader ("Instrument type");
+    gate.addSectionHeader ("Instrument Type");
     gate.addItem (43, "Guitar", true, raw ("bass") < 0.5f);
     gate.addItem (44, "Bass",   true, raw ("bass") > 0.5f);
     gate.addSeparator();
-    gate.addSectionHeader ("Range (closed gate)");
-    gate.addItem (45, "Full mute",               true, roundToInt (raw ("range")) == 0);
-    gate.addItem (46, "-40 dB (keeps a breath)", true, roundToInt (raw ("range")) == 1);
-    gate.addItem (47, "-20 dB (gentle)",         true, roundToInt (raw ("range")) == 2);
+    gate.addSectionHeader ("Range (Closed Gate)");
+    gate.addItem (45, "Full Mute",               true, roundToInt (raw ("range")) == 0);
+    gate.addItem (46, "-40 dB (Keeps A Breath)", true, roundToInt (raw ("range")) == 1);
+    gate.addItem (47, "-20 dB (Gentle)",         true, roundToInt (raw ("range")) == 2);
     menu.addSubMenu ("Settings", gate);
     menu.addSeparator();
 
@@ -917,15 +898,15 @@ PopupMenu NgateAudioProcessorEditor::buildContextMenu (int learnIdx)
     for (int i : { 0, 1, 2, 3, 5, 4 })
         NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (NgateAudioProcessor::learnDef (i).name) + " (" + ccText (i) + ")", (i >= 4) ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
     const char* names[numSizes] = { "60 %", "75 %", "100 %" };
     const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    menu.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
-    menu.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPc));
+    menu.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    menu.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPc));
     return menu;
 }
 
@@ -935,7 +916,7 @@ void NgateAudioProcessorEditor::showContextMenu (int learnIdx)
     menu.showMenuAsync (PopupMenu::Options().withMousePosition(),       // menu clic droit : toujours la ou l'on clique
         [safe = Component::SafePointer<NgateAudioProcessorEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& ed = *safe;
             auto& pr = ed.proc;
             int inst = pr.uiSizeIdx.load();
@@ -944,26 +925,20 @@ void NgateAudioProcessorEditor::showContextMenu (int learnIdx)
             if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name))
             {
                 ed.setGlowPercent (pc);
-                ed.learnLine = "Glow  " + String (pc) + " %";        // ligne d'etat, brievement
-                ed.learnLineUntil = Time::getMillisecondCounterHiRes() + 1500.0;
-                ed.statusUntil = jmax (ed.statusUntil, ed.learnLineUntil);
+                ed.say ("Glow  " + String (pc) + " %");
                 return;
             }
-            if (false) {}
-            else if (r == NineHandsWindow::idLatch)     pr.midiFsMomentary = false;
+            if      (r == NineHandsWindow::idLatch)     pr.midiFsMomentary = false;
             else if (r == NineHandsWindow::idMomentary) pr.midiFsMomentary = true;
             else if (r == 40) { if (pr.learning.load()) pr.cancelLearn(); else pr.startLearn(); }
             else if (r == 41 || r == 42) { ed.setParamValue ("hard", r == 42 ? 1.0f : 0.0f); pr.currentPreset = -1; }
             else if (r == 43 || r == 44) { ed.setParamValue ("bass", r == 44 ? 1.0f : 0.0f); pr.currentPreset = -1; }
             else if (r >= 45 && r <= 47) { ed.setParamValue ("range", (float) (r - 45)); pr.currentPreset = -1; }
             else if (r >= 100 && r < 200) pr.applyFactoryPreset (r - 100);
-            else if (r > 200 && r < 300)  pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400)  pr.saveUserPreset (r - 300);
             else if (r >= 1000) { if      (r >= 1000 && r < 1000 + NgateAudioProcessor::numLearn) pr.learnTarget.store (r - 1000);
                                 else if (r >= 1100 && r < 1100 + NgateAudioProcessor::numLearn) pr.ccMap[r - 1100].store (-1);
                                 else if (r == 1200) pr.learnTarget.store (-1);
                                 else if (r == 1201) { pr.learnTarget.store (-1); pr.resetMidiMap(); }
-                                ed.showStatus(); return; }
-            ed.showStatus();
+                                return; }
         });
 }
