@@ -63,7 +63,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NgateAudioProcessor::createL
     p.push_back (std::make_unique<AudioParameterFloat> (
         ParameterID { "threshold", 1 }, "Threshold",
         NormalisableRange<float> (minThreshold, maxThreshold, 0.1f), -60.0f,
-        AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction (
+        AudioParameterFloatAttributes().withStringFromValueFunction (
             [] (float v, int) { return String (v, 1) + " dB"; })));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "hard", 1 }, "Soft/Hard",
                                                          StringArray { "Soft", "Hard" }, 1));

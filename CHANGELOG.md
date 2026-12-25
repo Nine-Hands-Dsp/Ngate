@@ -1,5 +1,8 @@
 # Ngate - historique des modifications
 
+## 2.2.3 (25 déc. 2026)
+- Threshold : l'unité ne s'affiche plus deux fois dans le DAW (« -60.0 dB » au lieu de « -60.0 dB dB »).
+
 ## 2.2.2 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 
