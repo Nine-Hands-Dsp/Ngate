@@ -4,6 +4,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 // NGATE (NINE HANDS | DSP) — noise gate au format pedale simple (guitare et basse).
@@ -119,7 +120,7 @@ public:
 
     // Informations pour l'interface
     std::atomic<bool> midiFsMomentary { false };  // footswitch MIDI : false = latching (127 on / 0 off), true = bascule a chaque appui
-    std::atomic<int> uiSizeIdx { -1 };   // taille de fenetre choisie au menu de cette instance (-1 = taille par defaut)
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<int>   currentPreset   { NineHandsPresets::defaultIndex };      // 0.. usine, puis userIndex / editedIndex de NineHandsPresets.h
     std::atomic<int>   presetCounter   { 0 };       // +1 a chaque preset charge : la fenetre affiche son nom tout de suite
     NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
