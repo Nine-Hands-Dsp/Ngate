@@ -159,11 +159,9 @@ namespace NineHandsSize
             const bool fluid = now - lastTickMs < 300.0;            // l'hote n'est plus occupe a ouvrir le projet
             lastTickMs = now;
 
-            if (own->size() > 0 && own->chosenAt() <= defaults().at)        // une taille par defaut a ete choisie depuis : elle gagne
-            {
-                own->clear();
-                projectChanged();
-            }
+            // une taille par defaut a ete choisie depuis : elle gagne (elle gagnera aussi a la prochaine ouverture du projet,
+            // qui n'est donc pas a enregistrer pour autant)
+            if (own->size() > 0 && own->chosenAt() <= defaults().at) own->clear();
             const int want = wanted();
             if (want != last) restart (want, now);
             if (std::abs (cur - want) <= 2)
@@ -250,7 +248,7 @@ namespace NineHandsSize
             x->setAttribute (key, value);
             x->setAttribute ("defaultSizeAt", String (when));
             NineHandsSettings::replace (f, *x);
-            if (own->size() > 0) { own->clear(); projectChanged(); }
+            own->clear();
         }
 
         // taille choisie pour cette fenetre ; egale a la taille par defaut : la fenetre la suit de nouveau
